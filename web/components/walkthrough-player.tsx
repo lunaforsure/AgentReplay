@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/ui/tag";
 import type { Beat, BoxAnnotation } from "@/lib/control-plane";
 import { useCanSpeak } from "@/lib/use-browser";
-import { advance, pressPlay, stepTo } from "@/lib/walkthrough";
+import { advance, filterValidBoxes, pressPlay, stepTo } from "@/lib/walkthrough";
 
 const STEP_MS = 7000;
 const SIMULATED_KINDS: Record<string, string> = { negotiation: "simulated seller" };
@@ -55,6 +55,7 @@ export function WalkthroughPlayer({
   if (!beat) return <p className="text-sm text-muted-foreground">No walkthrough was generated for this incident.</p>;
 
   const annotation = beat.screenshot_sha256 ? annotations.find((a) => a.sha256 === beat.screenshot_sha256) : undefined;
+  const boxes = filterValidBoxes(annotation?.boxes);
 
   const go = (target: number) => {
     const next = stepTo(target, last);
@@ -107,7 +108,7 @@ export function WalkthroughPlayer({
             <div className="relative w-full max-w-xl overflow-hidden rounded-md border border-border">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={`${blobBase}/${beat.screenshot_sha256}`} alt="Booking confirmation page" className="block w-full" />
-              {annotation?.boxes.map((box, i) => (
+              {boxes.map((box, i) => (
                 <div
                   key={i}
                   className="pointer-events-none absolute rounded-sm border-2 border-status-failure bg-status-failure/15"
@@ -122,7 +123,7 @@ export function WalkthroughPlayer({
             </div>
             <figcaption className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <SimulatedBadge label="sandbox airline" />
-              {annotation && annotation.boxes.length > 0 ? (
+              {annotation && boxes.length > 0 ? (
                 <span>
                   Red box: {annotation.model} segmentation, prompt “{annotation.prompt}”. It marks the booked departure.
                 </span>

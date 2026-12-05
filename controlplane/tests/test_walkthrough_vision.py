@@ -90,6 +90,42 @@ def test_parse_boxes_reads_pixel_boxes_and_skips_masks_and_junk():
     assert vision.parse_boxes("") == []
 
 
+@pytest.mark.parametrize(
+    "raw_box",
+    [
+        "<|box;x1=0;y1=0;x2=10;y2=10;w=0;h=100|>",  # zero image width
+        "<|box;x1=0;y1=0;x2=10;y2=10;w=100;h=0|>",  # zero image height
+        "<|box;x1=10;y1=10;x2=10;y2=20;w=100;h=100|>",  # zero width
+        "<|box;x1=10;y1=20;x2=30;y2=20;w=100;h=100|>",  # zero height
+        "<|box;x1=30;y1=10;x2=10;y2=20;w=100;h=100|>",  # reversed x
+        "<|box;x1=10;y1=40;x2=30;y2=20;w=100;h=100|>",  # reversed y
+        "<|box;x1=-1;y1=10;x2=30;y2=20;w=100;h=100|>",  # negative x1
+        "<|box;x1=10;y1=-1;x2=30;y2=20;w=100;h=100|>",  # negative y1
+        "<|box;x1=10;y1=10;x2=30;y2=20;w=-100;h=100|>",  # negative w
+        "<|box;x1=10;y1=10;x2=101;y2=20;w=100;h=100|>",  # x2 > w
+        "<|box;x1=10;y1=10;x2=30;y2=101;w=100;h=100|>",  # y2 > h
+    ],
+)
+def test_parse_boxes_discards_invalid_geometry(raw_box):
+    assert vision.parse_boxes(raw_box) == []
+
+
+def test_parse_boxes_preserves_edge_boxes_and_order_in_mixed_responses():
+    text = "".join(
+        [
+            "<|box;x1=0;y1=0;x2=900;y2=560;w=900;h=560|>",  # valid: touches all edges
+            "<|box;x1=50;y1=20;x2=50;y2=40;w=900;h=560|>",  # invalid: zero width
+            "<|box;x1=30;y1=10;x2=10;y2=40;w=900;h=560|>",  # invalid: reversed x
+            "<|box;x1=10;y1=20;x2=901;y2=40;w=900;h=560|>",  # invalid: out of bounds
+            "<|box;x1=899;y1=559;x2=900;y2=560;w=900;h=560|>",  # valid: 1x1 at bottom-right edge
+        ]
+    )
+    assert vision.parse_boxes(text) == [
+        {"x1": 0, "y1": 0, "x2": 900, "y2": 560, "w": 900, "h": 560},
+        {"x1": 899, "y1": 559, "x2": 900, "y2": 560, "w": 900, "h": 560},
+    ]
+
+
 def test_segment_posts_text_and_image_and_returns_boxes():
     seen = {}
 

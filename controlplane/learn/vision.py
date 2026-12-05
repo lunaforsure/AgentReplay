@@ -24,14 +24,25 @@ TIMEOUT_S = 120.0
 _BOX = re.compile(r"<\|box;([^|]*)\|>")
 
 
+def _is_valid_box(box: Dict[str, int]) -> bool:
+    return (
+        box["w"] > 0
+        and box["h"] > 0
+        and 0 <= box["x1"] < box["x2"] <= box["w"]
+        and 0 <= box["y1"] < box["y2"] <= box["h"]
+    )
+
+
 def parse_boxes(text: str) -> List[Dict[str, int]]:
     boxes = []
     for raw in _BOX.findall(text or ""):
         fields = dict(part.split("=", 1) for part in raw.split(";") if "=" in part)
         try:
-            boxes.append({k: int(fields[k]) for k in ("x1", "y1", "x2", "y2", "w", "h")})
+            box = {k: int(fields[k]) for k in ("x1", "y1", "x2", "y2", "w", "h")}
         except (KeyError, ValueError):
             continue
+        if _is_valid_box(box):
+            boxes.append(box)
     return boxes
 
 
