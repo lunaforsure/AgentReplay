@@ -59,6 +59,8 @@ runs:
         AGENTREPLAY_ENDPOINT: ${{ inputs.endpoint }}
         AGENTREPLAY_API_KEY: ${{ inputs.api-key }}
       run: |
+        rm -f agentreplay-gate-report.md
+
         set +e
         agentreplay ci gate --trials "${{ inputs.trials }}" \
           --agent-version "${{ github.sha }}" \
@@ -67,24 +69,28 @@ runs:
         set -e
 
         verdict="unknown"
-        if grep -qo '`fail`' agentreplay-gate-report.md; then verdict="fail"; fi
-        if grep -qo '`warn`' agentreplay-gate-report.md; then verdict="warn"; fi
-        if grep -qo '`insufficient_evidence`' agentreplay-gate-report.md; then verdict="insufficient_evidence"; fi
-        if grep -qo '`pass`' agentreplay-gate-report.md; then verdict="pass"; fi
+        if [ -s agentreplay-gate-report.md ]; then
+          if grep -qo '`fail`' agentreplay-gate-report.md; then verdict="fail"; fi
+          if grep -qo '`warn`' agentreplay-gate-report.md; then verdict="warn"; fi
+          if grep -qo '`insufficient_evidence`' agentreplay-gate-report.md; then verdict="insufficient_evidence"; fi
+          if grep -qo '`pass`' agentreplay-gate-report.md; then verdict="pass"; fi
 
-        {
-          echo "verdict=$verdict"
-          echo "report-path=$(pwd)/agentreplay-gate-report.md"
-        } >> "$GITHUB_OUTPUT"
+          {
+            echo "verdict=$verdict"
+            echo "report-path=$(pwd)/agentreplay-gate-report.md"
+          } >> "$GITHUB_OUTPUT"
 
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          cat agentreplay-gate-report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat agentreplay-gate-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+        else
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
         fi
 
         exit $exit_code
 
     - name: Post PR comment
-      if: ${{ inputs.post-comment == 'true' && github.event_name == 'pull_request' }}
+      if: ${{ (success() || failure()) && inputs.post-comment == 'true' && github.event_name == 'pull_request' && steps.gate.outputs.report-path != '' }}
       uses: marocchino/sticky-pull-request-comment@v2
       with:
         header: agentreplay-gate
