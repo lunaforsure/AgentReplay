@@ -46,10 +46,16 @@ const SPAN_TYPE_ICONS: Record<SpanType, typeof GitBranch> = {
   screenshot: Camera,
 };
 
-export function SpanTypeBadge({ type }: { type: SpanType }) {
-  const Icon = SPAN_TYPE_ICONS[type] ?? Bookmark;
+function isKnownSpanType(type: string): type is SpanType {
+  return Object.hasOwn(SPAN_TYPE_ICONS, type);
+}
+
+export function SpanTypeBadge({ type }: { type: SpanType | (string & {}) }) {
+  const known = isKnownSpanType(type);
+  const Icon = known ? SPAN_TYPE_ICONS[type] : Bookmark;
+  const classes = known ? SPAN_TYPE_CLASSES[type] : "";
   return (
-    <Badge variant="outline" className={`font-mono ${SPAN_TYPE_CLASSES[type] ?? ""}`}>
+    <Badge variant="outline" className={`font-mono ${classes}`}>
       <Icon data-icon="inline-start" />
       {type}
     </Badge>

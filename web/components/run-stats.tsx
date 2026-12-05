@@ -3,11 +3,10 @@ import type { ReactNode } from "react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { SpanTypeBadge } from "@/components/span-type-badge";
-import type { SpanOut, SpanType } from "@/lib/api";
+import type { SpanOut } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
+import { computeRunStats } from "@/lib/span-stats";
 import { computeTimeBounds } from "@/lib/span-timing";
-
-const SPAN_TYPES: SpanType[] = ["node", "llm", "tool", "checkpoint"];
 
 function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) {
   return (
@@ -25,17 +24,13 @@ function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: R
 
 export function RunStats({ spans }: { spans: SpanOut[] }) {
   const bounds = computeTimeBounds(spans);
-  const errorCount = spans.filter((span) => span.error !== null).length;
-  const typeCounts = SPAN_TYPES.map((type) => ({
-    type,
-    count: spans.filter((span) => span.type === type).length,
-  })).filter(({ count }) => count > 0);
+  const { total, errorCount, typeCounts } = computeRunStats(spans);
 
   return (
     <Card>
       <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-3">
         <Stat icon={<Clock className="size-4" />} label="Total duration" value={formatDuration(bounds.totalMs)} />
-        <Stat icon={<Layers className="size-4" />} label="Spans" value={spans.length} />
+        <Stat icon={<Layers className="size-4" />} label="Spans" value={total} />
         <Stat
           icon={<AlertCircle className="size-4" />}
           label="Errors"

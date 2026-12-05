@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import math
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from . import models  
 from .config import get_settings
@@ -25,6 +29,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="AgentReplay Ingest API", version="0.1.0", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Python's json.loads accepts NaN/Infinity by default; Starlette's
+        # JSONResponse rejects non-finite floats when rendering error["input"].
+        detail = jsonable_encoder(
+            exc.errors(),
+            custom_encoder={float: lambda v: v if math.isfinite(v) else str(v)},
+        )
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     settings = get_settings()
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)

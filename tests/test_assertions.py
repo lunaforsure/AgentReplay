@@ -358,3 +358,25 @@ def test_run_assertion_spec_applies_output_checks_and_template_renders_them():
     source = render_test_module(fixture_module="fx", entrypoint="a:b", run_id="r1", assertion_spec=spec)
     assert "OUTPUT_CHECKS = [{'path': 'n', 'op': 'lte', 'value': 1}]" in source
     compile(source, "t.py", "exec")
+
+
+
+
+def test_output_checks_overnight_time_window():
+    from agentreplay.testgen.assertions import assert_output_checks
+
+    overnight = {"path": "booking.depart_at", "op": "time_in_window", "start": "23:00", "end": "01:00"}
+
+    # Inside window: both sides of midnight, plus exact inclusive start bound (23:00)
+    for valid in ("2026-11-06T23:00", "2026-11-06T23:30", "2026-11-07T00:00", "2026-11-07T00:59"):
+        assert_output_checks({"booking": {"depart_at": valid}}, [overnight])
+
+    # Outside window: before start, after end, and exact exclusive end bound (01:00)
+    for invalid in ("2026-11-06T22:59", "2026-11-07T01:00", "2026-11-07T01:01", "2026-11-07T12:00"):
+        with pytest.raises(AssertionError, match="expected a time in"):
+            assert_output_checks({"booking": {"depart_at": invalid}}, [overnight])
+
+    # Equal bounds [start, start) represent an empty window
+    empty = {"path": "booking.depart_at", "op": "time_in_window", "start": "09:00", "end": "09:00"}
+    with pytest.raises(AssertionError, match="expected a time in"):
+        assert_output_checks({"booking": {"depart_at": "2026-11-06T09:00"}}, [empty])

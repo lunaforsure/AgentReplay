@@ -75,13 +75,25 @@ export async function rotateKeyAction(
   }
 }
 
-export async function selectProjectAction(projectId: string): Promise<void> {
-  const email = await requireEmail();
-  // Only remember projects this user actually owns.
-  const owned = (await listProjects(email)).some((p) => p.id === projectId);
-  if (!owned) return;
-  await rememberProject(projectId);
-  revalidatePath("/", "layout");
+export type SelectProjectResult = { ok: true } | { ok: false; message: string };
+
+export async function selectProjectAction(projectId: string): Promise<SelectProjectResult> {
+  try {
+    const email = await requireEmail();
+    // Only remember projects this user actually owns.
+    const owned = (await listProjects(email)).some((p) => p.id === projectId);
+    if (!owned) {
+      return { ok: false, message: "Project not found or you do not have access." };
+    }
+    await rememberProject(projectId);
+    revalidatePath("/", "layout");
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof IngestApiError ? err.message : "Could not switch projects. Please try again.",
+    };
+  }
 }
 
 export type IncidentActionResult = { ok: true; shareToken: string | null } | { ok: false; message: string };

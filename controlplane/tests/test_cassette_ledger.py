@@ -170,3 +170,30 @@ def test_chat_gives_up_after_one_retry_and_passes_pinning_only_when_asked():
     client, calls = make_client(["ok"])
     meta.chat("hi", client=client, temperature=0, seed=7)
     assert calls[0]["temperature"] == 0 and calls[0]["seed"] == 7
+
+
+def test_replay_isolates_returned_objects_from_caller_mutation(tmp_path):
+    path = record(tmp_path, [("sam", {}, {"boxes": [{"x": 1}]})])
+    replay = cas.Cassette(path, "replay")
+
+    first = replay.run("sam", {}, never)
+    first["boxes"][0]["x"] = 999
+    first["boxes"].append({"x": 2})
+
+    second = replay.run("sam", {}, never)
+    assert second == {"boxes": [{"x": 1}]}
+
+
+def test_fallback_isolates_returned_objects_from_caller_mutation(tmp_path):
+    path = record(tmp_path, [("sam", {}, {"boxes": [{"x": 1}]})])
+    fb = cas.Cassette(path, "fallback")
+
+    def boom():
+        raise TimeoutError("stalled")
+
+    first = fb.run("sam", {}, boom)
+    first["boxes"][0]["x"] = 999
+    first["boxes"].append({"x": 2})
+
+    second = fb.run("sam", {}, boom)
+    assert second == {"boxes": [{"x": 1}]}

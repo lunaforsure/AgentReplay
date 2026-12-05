@@ -10,6 +10,7 @@ adds spend from before the ledger existed (see PROGRESS-HACKATHON.md). Estimates
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections import defaultdict
 
@@ -25,8 +26,13 @@ def main() -> int:
     parser.add_argument("--prior", type=float, default=0.0, help="USD spent before the ledger existed")
     parser.add_argument("--ledger", default=LEDGER_PATH)
     args = parser.parse_args()
+    if not math.isfinite(args.budget) or args.budget <= 0:
+        parser.error("--budget must be a finite positive number")
+    if not math.isfinite(args.prior) or args.prior < 0:
+        parser.error("--prior must be a finite nonnegative number")
 
     entries = ledger.load(args.ledger)
+
     by_purpose = defaultdict(lambda: [0, 0.0])
     unpriced = 0
     for entry in entries:

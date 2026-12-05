@@ -65,6 +65,8 @@ class GateReport:
 def _verdict_for_case(
     result: CaseRunResult, thresholds: Dict[str, PriorityThreshold]
 ) -> CaseVerdict:
+    if result.trials < 0:
+        raise ValueError(f"trials must be non-negative, got {result.trials!r}")
     if result.trials == 0:
         return CaseVerdict(
             case_id=result.case_id,

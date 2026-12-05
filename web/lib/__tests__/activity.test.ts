@@ -5,7 +5,9 @@ import {
   HOUR_MS,
   buildHourGrid,
   dayKey,
+  hourLabel,
   hourRangeLabel,
+  hoursInDay,
   offsetLabel,
   parseOffset,
   parseStartMs,
@@ -65,4 +67,43 @@ test("labels", () => {
   assert.equal(offsetLabel(-300), "UTC-05:00");
   assert.equal(parseStartMs("1794043800000"), 1794043800000);
   assert.equal(parseStartMs("2026-11-07"), null);
+});
+
+// ---- Daylight-saving tests (issue #148) ----
+
+const NY = { tz: "America/New_York", offsetMin: -300 };
+const LON = { tz: "Europe/London", offsetMin: 0 };
+const LATER = Date.UTC(2026, 11, 20); // a "today" after every date tested below
+
+test("DST days have 23 or 25 hours, normal days 24", () => {
+  assert.equal(hoursInDay(resolveDay("2026-03-08", NY, LATER)), 23); // US spring forward
+  assert.equal(hoursInDay(resolveDay("2026-11-01", NY, LATER)), 25); // US fall back
+  assert.equal(hoursInDay(resolveDay("2026-03-29", LON, LATER)), 23); // UK spring forward
+  assert.equal(hoursInDay(resolveDay("2026-10-25", LON, LATER)), 25); // UK fall back
+  assert.equal(hoursInDay(resolveDay("2026-06-15", NY, LATER)), 24); // ordinary day
+  assert.equal(hoursInDay(resolveDay("2026-03-08", IST, LATER)), 24); // no DST in India
+});
+
+test("fall-back day shows the repeated hour twice, spring-forward skips one", () => {
+  const fall = resolveDay("2026-11-01", NY, LATER);
+  const fallGrid = buildHourGrid([], fall.startMs, hoursInDay(fall));
+  const fallLabels = fallGrid.map((c) => hourLabel(c.startMs, NY));
+  assert.equal(fallGrid.length, 25);
+  assert.equal(fallLabels.filter((l) => l === "01:00").length, 2);
+  // every cell is a distinct instant, so nothing is merged or duplicated
+  assert.equal(new Set(fallGrid.map((c) => c.startMs)).size, 25);
+
+  const spring = resolveDay("2026-03-08", NY, LATER);
+  const springGrid = buildHourGrid([], spring.startMs, hoursInDay(spring));
+  const springLabels = springGrid.map((c) => hourLabel(c.startMs, NY));
+  assert.equal(springGrid.length, 23);
+  assert.ok(!springLabels.includes("02:00"));
+});
+
+test("day keys stay correct across a DST change", () => {
+  const spring = resolveDay("2026-03-08", NY, LATER);
+  assert.equal(spring.prev, "2026-03-07");
+  assert.equal(spring.next, "2026-03-09");
+  assert.equal(dayKey(spring.endMs - 1, NY), "2026-03-08");
+  assert.equal(dayKey(spring.endMs, NY), "2026-03-09");
 });

@@ -24,7 +24,7 @@ class SpanIn(BaseModel):
     output: Optional[Any] = None
     error: Optional[dict] = None
     started_at: datetime
-    duration_ms: float
+    duration_ms: float = Field(ge=0, allow_inf_nan=False)
     fingerprint: str
 
 
@@ -238,6 +238,7 @@ class RegisterResultRequest(BaseModel):
     passes: int
     verdict: str
     details: List[TestResultTrialOut] = []
+    execution_id: Optional[str] = Field(default=None, max_length=128)
 
 
 class TestResultOut(BaseModel):

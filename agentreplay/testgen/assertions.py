@@ -69,6 +69,12 @@ def _minutes(clock: str) -> int:
     hours, minutes = clock[-5:].split(":")
     return int(hours) * 60 + int(minutes)
 
+def _in_time_window(moment: int, start: int, end: int) -> bool:
+    """Return whether `moment` (minutes from midnight) is in `[start, end)`, including overnight."""
+    if start <= end:
+        return start <= moment < end
+    return moment >= start or moment < end
+
 
 def _check_one(result: Any, check: dict) -> Optional[str]:
     path, op = check["path"], check["op"]
@@ -78,7 +84,8 @@ def _check_one(result: Any, check: dict) -> Optional[str]:
     label = check.get("description") or f"{path} {op}"
     if op == "time_in_window":
         moment = _minutes(str(value))
-        if not _minutes(check["start"]) <= moment < _minutes(check["end"]):
+        start, end = _minutes(check["start"]), _minutes(check["end"])
+        if not _in_time_window(moment, start, end):
             return f"{label}: got {value!r}, expected a time in [{check['start']}, {check['end']})"
     elif op == "lte":
         if not value <= check["value"]:

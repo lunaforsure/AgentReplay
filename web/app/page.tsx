@@ -5,21 +5,40 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { CreateProjectForm } from "@/components/project-forms";
 import { TimezoneSync } from "@/components/timezone-sync";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TZ_COOKIE, buildHourGrid, currentHourStart, currentTimeMs, HOUR_MS, parseOffset } from "@/lib/activity";
+import {
+  TZ_COOKIE,
+  TZ_NAME_COOKIE,
+  buildHourGrid,
+  currentHourStart,
+  currentTimeMs,
+  HOUR_MS,
+  makeZone,
+  offsetAt,
+  parseOffset,
+  parseTz,
+} from "@/lib/activity";
 import { getActivityHours } from "@/lib/api";
 import { getViewerContext } from "@/lib/viewer";
 
 export default async function HomePage() {
   const { email, projects } = await getViewerContext();
-  const offset = parseOffset((await cookies()).get(TZ_COOKIE)?.value);
+  const jar = await cookies();
+  const offset = parseOffset(jar.get(TZ_COOKIE)?.value);
+  const tz = parseTz(jar.get(TZ_NAME_COOKIE)?.value);
+  const zone = makeZone(offset, tz);
   const nowMs = currentTimeMs();
-  const endMs = currentHourStart(nowMs, offset) + HOUR_MS;
+  const endMs = currentHourStart(nowMs, zone) + HOUR_MS;
   const startMs = endMs - 24 * HOUR_MS;
 
   const cards = await Promise.all(
     projects.map(async (p) => {
       try {
-        const data = await getActivityHours({ email, projectId: p.id }, startMs, endMs, offset);
+        const data = await getActivityHours(
+          { email, projectId: p.id },
+          startMs,
+          endMs,
+          offsetAt(startMs, zone)
+        );
         const last = data.buckets.length ? data.buckets[data.buckets.length - 1].hour_start : null;
         return { project: p, cells: buildHourGrid(data.buckets, startMs), lastActive: last, unavailable: false };
       } catch (err) {
@@ -32,7 +51,7 @@ export default async function HomePage() {
 
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-6 py-10">
-      <TimezoneSync current={offset} />
+      <TimezoneSync current={offset} currentTz={tz} />
       {waiting && <AutoRefresh intervalMs={5000} />}
       <div>
         <h1 className="text-lg font-semibold">{projects.length === 0 ? "Register your first agent" : "Your agents"}</h1>

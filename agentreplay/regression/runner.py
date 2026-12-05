@@ -80,7 +80,15 @@ def run_trial(case: RegressionCase, trial_index: int) -> TrialResult:
     return TrialResult(trial=trial_index, passed=passed, error=error, duration_ms=duration_ms)
 
 
+def validate_trials(trials: int) -> int:
+    """Ensure a CI-gate trial count is a positive integer (>= 1)."""
+    if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
+        raise ValueError(f"trials must be a positive integer (>= 1), got {trials!r}")
+    return trials
+
+
 def run_case(case: RegressionCase, trials: int = 3) -> CaseRunResult:
+    validate_trials(trials)
     trial_results = [run_trial(case, i) for i in range(trials)]
     passes = sum(1 for t in trial_results if t.passed)
     return CaseRunResult(

@@ -12,6 +12,8 @@ report drift. Modes:
 
 from __future__ import annotations
 
+
+import copy
 import hashlib
 import json
 import threading
@@ -81,7 +83,7 @@ class Cassette:
             if self.mode == "fallback" and slot in self.entries:
                 with self._lock:
                     self.fallbacks.append((slot, f"{type(exc).__name__}: {exc}"[:160]))
-                return self.entries[slot]["response"]
+                return copy.deepcopy(self.entries[slot]["response"])
             raise
         with self._lock:
             self.live_calls.append(slot)
@@ -102,7 +104,7 @@ class Cassette:
             self.hits.append(slot)
             if entry["request_hash"] != digest:
                 self.drift.append(slot)
-            return entry["response"]
+            return copy.deepcopy(entry["response"])
 
     def stats(self) -> Dict[str, Any]:
         return {

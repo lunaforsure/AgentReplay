@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentreplay.regression.gate import (
     DEFAULT_THRESHOLDS,
     PriorityThreshold,
@@ -90,3 +92,9 @@ def test_custom_thresholds_override_defaults():
 
 def test_default_thresholds_cover_p0_p1_p2():
     assert set(DEFAULT_THRESHOLDS.keys()) == {"P0", "P1", "P2"}
+
+
+def test_negative_trials_raises_value_error():
+    bad = CaseRunResult(case_id="c", title="c", priority="P1", trials=-1, passes=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        evaluate_gate([bad])

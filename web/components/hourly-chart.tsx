@@ -1,9 +1,9 @@
 import Link from "next/link";
 
 import { cn } from "@/lib/utils";
-import { type HourCell, hourLabel, hourRangeLabel } from "@/lib/activity";
+import { type HourCell, type Zone, hourLabel, hourRangeLabel } from "@/lib/activity";
 
-/** 24 hour columns; each non-empty hour links to that hour's own page. */
+/** One column per hour (23, 24 or 25 on a day); each non-empty hour links to that hour's own page. */
 export function HourlyChart({
   cells,
   offsetMin,
@@ -11,7 +11,7 @@ export function HourlyChart({
   nowMs,
 }: {
   cells: HourCell[];
-  offsetMin: number;
+  offsetMin: Zone;
   hrefFor: (startMs: number) => string;
   nowMs: number;
 }) {

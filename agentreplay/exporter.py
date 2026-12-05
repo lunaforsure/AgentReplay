@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import sys
 import threading
 from typing import List, Optional
@@ -10,6 +11,7 @@ import httpx
 
 from .collector import SpanCollector, get_collector
 from .config import Config
+from .exceptions import ConfigurationError
 from .span import Span
 
 DEFAULT_FLUSH_INTERVAL = 5.0  # seconds
@@ -22,6 +24,34 @@ SPANS_PATH = "/v1/spans"
 
 def _build_client(config: Config) -> httpx.Client:
     return httpx.Client(base_url=config.endpoint, timeout=5.0)
+
+
+def validate_exporter_config(
+    flush_interval: float = DEFAULT_FLUSH_INTERVAL,
+    max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
+) -> None:
+    """Validate exporter timing and batching settings before creating an exporter.
+
+    Raises ConfigurationError if `max_batch_size` is not a positive integer or
+    `flush_interval` is not a finite positive number.
+    """
+    if (
+        isinstance(max_batch_size, bool)
+        or not isinstance(max_batch_size, int)
+        or max_batch_size < 1
+    ):
+        raise ConfigurationError(
+            f"max_batch_size must be a positive integer (>= 1), got {max_batch_size!r}"
+        )
+    if (
+        isinstance(flush_interval, bool)
+        or not isinstance(flush_interval, (int, float))
+        or (isinstance(flush_interval, float) and not math.isfinite(flush_interval))
+        or flush_interval <= 0
+    ):
+        raise ConfigurationError(
+            f"flush_interval must be a finite positive number (> 0), got {flush_interval!r}"
+        )
 
 
 class BackgroundExporter:
@@ -39,6 +69,7 @@ class BackgroundExporter:
         max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
         client: Optional[httpx.Client] = None,
     ) -> None:
+        validate_exporter_config(flush_interval=flush_interval, max_batch_size=max_batch_size)
         self._config = config
         self._collector = collector or get_collector()
         self._flush_interval = flush_interval

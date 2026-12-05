@@ -11,14 +11,18 @@ import { RunsTable } from "@/components/runs-table";
 import { TimezoneSync } from "@/components/timezone-sync";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  DAY_MS,
   TZ_COOKIE,
+  TZ_NAME_COOKIE,
   currentTimeMs,
   buildHourGrid,
   dateLabel,
   dayKey,
+  hoursInDay,
+  makeZone,
+  offsetAt,
   offsetLabel,
   parseOffset,
+  parseTz,
   resolveDay,
   totals,
 } from "@/lib/activity";
@@ -52,30 +56,41 @@ export default async function AgentDashboardPage({
   if (!project) notFound();
 
   const scope = { email, projectId };
-  const offset = parseOffset((await cookies()).get(TZ_COOKIE)?.value);
+  const jar = await cookies();
+  const offset = parseOffset(jar.get(TZ_COOKIE)?.value);
+  const tz = parseTz(jar.get(TZ_NAME_COOKIE)?.value);
+  const zone = makeZone(offset, tz);
   const nowMs = currentTimeMs();
-  const day = resolveDay(dayParam, offset, nowMs);
+  const day = resolveDay(dayParam, zone, nowMs);
 
-  // One request covers the selected day and the 6 days before it (the week strip).
-  const weekStart = day.endMs - 7 * DAY_MS;
+  // The selected day plus the 6 days before it (the week strip). Built from real
+  // day windows because a day can be 23 or 25 hours long around a DST change.
+  const weekDays = [day];
+  for (let i = 0; i < 6; i++) {
+    weekDays.unshift(resolveDay(weekDays[0].prev, zone, nowMs));
+  }
+  const weekStart = weekDays[0].startMs;
+
   const [hours, runs] = await Promise.all([
-    getActivityHours(scope, weekStart, day.endMs, offset),
+    getActivityHours(scope, weekStart, day.endMs, offsetAt(weekStart, zone)),
     getRuns(scope, 50),
   ]);
 
-  const cells = buildHourGrid(hours.buckets, day.startMs);
+  const dayHours = hoursInDay(day);
+  const cells = buildHourGrid(hours.buckets, day.startMs, dayHours);
   const t = totals(cells);
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const start = weekStart + i * DAY_MS;
-    const dayCells = buildHourGrid(hours.buckets, start);
-    return { key: dayKey(start, offset), start, ...totals(dayCells) };
-  });
+  const week = weekDays.map((w) => ({
+    key: w.key,
+    start: w.startMs,
+    ...totals(buildHourGrid(hours.buckets, w.startMs, hoursInDay(w))),
+  }));
   const hasAnyData = hours.buckets.length > 0 || runs.length > 0;
   const hrefFor = (startMs: number) => `/dashboard/${projectId}/hour?start=${startMs}`;
+  const zoneLabel = tz ? `${tz}, ${offsetLabel(offsetAt(nowMs, zone))}` : offsetLabel(offset);
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-6 py-10">
-      <TimezoneSync current={offset} />
+      <TimezoneSync current={offset} currentTz={tz} />
       {active?.id !== projectId && <RememberProject projectId={projectId} />}
       {!hasAnyData && <AutoRefresh intervalMs={5000} />}
 
@@ -90,7 +105,7 @@ export default async function AgentDashboardPage({
         <div>
           <h1 className="text-lg font-semibold">{project.name}</h1>
           <p className="text-sm text-muted-foreground">
-            Activity by hour · times in {offsetLabel(offset)}
+            Activity by hour · times in {zoneLabel}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -106,7 +121,7 @@ export default async function AgentDashboardPage({
               type="date"
               name="day"
               defaultValue={day.key}
-              max={dayKey(nowMs, offset)}
+              max={dayKey(nowMs, zone)}
               aria-label="Day"
               className="h-8 rounded-md border border-border bg-background px-2 font-mono text-xs"
             />
@@ -135,23 +150,23 @@ export default async function AgentDashboardPage({
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <Stat label={`Spans · ${dateLabel(day.startMs, offset)}`} value={t.spans} />
+            <Stat label={`Spans · ${dateLabel(day.startMs, zone)}`} value={t.spans} />
             <Stat label="LLM calls" value={t.llm} />
             <Stat label="Tool calls" value={t.tool} />
             <Stat label="Errors" value={t.errors} tone="bad" />
-            <Stat label="Active hours" value={`${t.activeHours}/24`} />
+            <Stat label="Active hours" value={`${t.activeHours}/${dayHours}`} />
           </div>
 
           <Card>
             <CardHeader>
-              <CardTitle>Every hour of {dateLabel(day.startMs, offset)}</CardTitle>
+              <CardTitle>Every hour of {dateLabel(day.startMs, zone)}</CardTitle>
               <p className="text-xs text-muted-foreground">
                 Each bar is one hour — click it to open that hour&apos;s runs, tool calls and errors.
                 {hours.truncated && " Showing the most recent 50,000 spans only."}
               </p>
             </CardHeader>
             <CardContent>
-              <HourlyChart cells={cells} offsetMin={offset} hrefFor={hrefFor} nowMs={nowMs} />
+              <HourlyChart cells={cells} offsetMin={zone} hrefFor={hrefFor} nowMs={nowMs} />
             </CardContent>
           </Card>
 
@@ -168,7 +183,7 @@ export default async function AgentDashboardPage({
                     d.key === day.key ? "border-foreground/40 bg-muted/50" : "border-border"
                   }`}
                 >
-                  <span className="text-[0.65rem] text-muted-foreground">{dateLabel(d.start, offset)}</span>
+                  <span className="text-[0.65rem] text-muted-foreground">{dateLabel(d.start, zone)}</span>
                   <span className="font-mono text-sm font-medium">{d.spans}</span>
                   <span className={`font-mono text-[0.65rem] ${d.errors ? "text-status-failure" : "text-muted-foreground"}`}>
                     {d.errors ? `${d.errors} err` : `${d.activeHours}h active`}

@@ -192,6 +192,7 @@ async def register_result(
         passes=body.passes,
         verdict=body.verdict,
         details=[t.model_dump() for t in body.details],
+        execution_id=body.execution_id,
     )
     return test_result_to_out(result)
 

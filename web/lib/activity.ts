@@ -1,10 +1,13 @@
 /**
- * Hour/day arithmetic for the activity dashboard. Everything is plain integer
- * math on a fixed `offsetMin` (minutes east of UTC, from the `ar_tz` cookie), so
- * server and client always agree on labels and there is no Intl/hydration drift.
+ * Hour/day arithmetic for the activity dashboard. Times are shifted into the
+ * viewer's zone before reading calendar fields. A `Zone` is either a fixed
+ * `offsetMin` (minutes east of UTC, from the `ar_tz` cookie) or an IANA zone
+ * name (from the `ar_tzname` cookie) with that offset as a fallback. Named
+ * zones are DST-aware, so days can have 23 or 25 hours.
  */
 
 export const TZ_COOKIE = "ar_tz";
+export const TZ_NAME_COOKIE = "ar_tzname";
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 
@@ -26,29 +29,93 @@ export interface BucketLike {
   runs: number;
 }
 
+/** A fixed offset (legacy), or an IANA zone name with a fallback offset. */
+export type Zone = number | { tz: string; offsetMin: number };
+
 export function parseOffset(value: string | undefined): number {
   const n = Number(value);
   return Number.isInteger(n) && n >= -840 && n <= 840 ? n : 0;
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** A Date whose UTC fields read as the local wall clock for `offsetMin`. */
-function wall(ms: number, offsetMin: number): Date {
-  return new Date(ms + offsetMin * 60_000);
+/** Valid IANA name (e.g. "America/New_York") or null. */
+export function parseTz(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return value;
+  } catch {
+    return null;
+  }
 }
 
-export function dayKey(ms: number, offsetMin: number): string {
-  const d = wall(ms, offsetMin);
+export function makeZone(offsetMin: number, tz: string | null): Zone {
+  return tz ? { tz, offsetMin } : offsetMin;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+const fmtCache = new Map<string, Intl.DateTimeFormat>();
+
+/** Minutes east of UTC that apply at the instant `ms` in `zone` (DST-aware). */
+export function offsetAt(ms: number, zone: Zone): number {
+  if (typeof zone === "number") return zone;
+  try {
+    let f = fmtCache.get(zone.tz);
+    if (!f) {
+      f = new Intl.DateTimeFormat("en-US", {
+        timeZone: zone.tz,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      });
+      fmtCache.set(zone.tz, f);
+    }
+    const p: Record<string, number> = {};
+    for (const part of f.formatToParts(new Date(ms))) {
+      if (part.type !== "literal") p[part.type] = Number(part.value);
+    }
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    return Math.round((asUtc - Math.floor(ms / 1000) * 1000) / 60_000);
+  } catch {
+    return zone.offsetMin;
+  }
+}
+
+/** A Date whose UTC fields read as the local wall clock in `zone`. */
+function wall(ms: number, zone: Zone): Date {
+  return new Date(ms + offsetAt(ms, zone) * 60_000);
+}
+
+export function dayKey(ms: number, zone: Zone): string {
+  const d = wall(ms, zone);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
-/** UTC ms of local midnight for a `YYYY-MM-DD` key, or null if malformed. */
-export function dayStartMs(key: string | undefined, offsetMin: number): number | null {
+function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+
+/** UTC ms of the first instant of local day `key`, or null if malformed. */
+export function dayStartMs(key: string | undefined, zone: Zone): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key ?? "");
   if (!m) return null;
   const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return dayKey(utc - offsetMin * 60_000, offsetMin) === key ? utc - offsetMin * 60_000 : null;
+  // Binary search (in minutes) for the first instant whose local date is >= key.
+  let lo = Math.floor((utc - 15 * HOUR_MS) / 60_000);
+  let hi = Math.floor((utc + 15 * HOUR_MS) / 60_000);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (dayKey(mid * 60_000, zone) >= key!) hi = mid;
+    else lo = mid + 1;
+  }
+  const start = lo * 60_000;
+  return dayKey(start, zone) === key ? start : null;
 }
 
 export interface DayWindow {
@@ -60,18 +127,25 @@ export interface DayWindow {
   isToday: boolean;
 }
 
-export function resolveDay(key: string | undefined, offsetMin: number, nowMs: number): DayWindow {
-  const today = dayKey(nowMs, offsetMin);
-  const start = dayStartMs(key, offsetMin) ?? dayStartMs(today, offsetMin)!;
-  const k = dayKey(start, offsetMin);
+export function resolveDay(key: string | undefined, zone: Zone, nowMs: number): DayWindow {
+  const today = dayKey(nowMs, zone);
+  const start = dayStartMs(key, zone) ?? dayStartMs(today, zone)!;
+  const k = dayKey(start, zone);
+  const nextKey = addDays(k, 1);
   return {
     key: k,
     startMs: start,
-    endMs: start + DAY_MS,
-    prev: dayKey(start - DAY_MS, offsetMin),
-    next: k >= today ? null : dayKey(start + DAY_MS, offsetMin),
+    // 23h on spring-forward days, 25h on fall-back days
+    endMs: dayStartMs(nextKey, zone) ?? start + DAY_MS,
+    prev: addDays(k, -1),
+    next: k >= today ? null : nextKey,
     isToday: k === today,
   };
+}
+
+/** Number of hour cells in a day window (23, 24 or 25). */
+export function hoursInDay(day: DayWindow): number {
+  return Math.round((day.endMs - day.startMs) / HOUR_MS);
 }
 
 /** Hour grid for [startMs, startMs + hours*1h), filling hours with no spans with zeros. */
@@ -106,8 +180,8 @@ export function totals(cells: HourCell[]) {
 }
 
 /** "15:00" */
-export function hourLabel(ms: number, offsetMin: number): string {
-  const d = wall(ms, offsetMin);
+export function hourLabel(ms: number, zone: Zone): string {
+  const d = wall(ms, zone);
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
@@ -115,14 +189,14 @@ const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "Sat 7 Nov" */
-export function dateLabel(ms: number, offsetMin: number): string {
-  const d = wall(ms, offsetMin);
+export function dateLabel(ms: number, zone: Zone): string {
+  const d = wall(ms, zone);
   return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
 }
 
 /** "Sat 7 Nov, 15:00–16:00" */
-export function hourRangeLabel(startMs: number, offsetMin: number): string {
-  return `${dateLabel(startMs, offsetMin)}, ${hourLabel(startMs, offsetMin)}–${hourLabel(startMs + HOUR_MS, offsetMin)}`;
+export function hourRangeLabel(startMs: number, zone: Zone): string {
+  return `${dateLabel(startMs, zone)}, ${hourLabel(startMs, zone)}–${hourLabel(startMs + HOUR_MS, zone)}`;
 }
 
 /** "UTC+05:30" */
@@ -139,8 +213,8 @@ export function parseStartMs(value: string | undefined): number | null {
 }
 
 /** Start (UTC ms) of the local hour containing `nowMs`. */
-export function currentHourStart(nowMs: number, offsetMin: number): number {
-  const off = offsetMin * 60_000;
+export function currentHourStart(nowMs: number, zone: Zone): number {
+  const off = offsetAt(nowMs, zone) * 60_000;
   return Math.floor((nowMs + off) / HOUR_MS) * HOUR_MS - off;
 }
 

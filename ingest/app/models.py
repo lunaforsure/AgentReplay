@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, func, true as sa_true
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, UniqueConstraint, func, true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -153,12 +153,16 @@ class TestResult(Base):
     """
 
     __tablename__ = "test_results"
+    __table_args__ = (
+        UniqueConstraint("case_id", "execution_id", name="uq_test_results_case_execution"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     case_id: Mapped[str] = mapped_column(
         ForeignKey("regression_cases.id", ondelete="CASCADE"), nullable=False, index=True
     )
     agent_version: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    execution_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     trials: Mapped[int] = mapped_column(Integer, nullable=False)
     passes: Mapped[int] = mapped_column(Integer, nullable=False)
     pass_rate: Mapped[float] = mapped_column(Float, nullable=False)

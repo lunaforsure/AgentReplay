@@ -372,7 +372,38 @@ async def insert_test_result(
     passes: int,
     verdict: str,
     details: list,
+    execution_id: Optional[str] = None,
 ) -> TestResult:
+    """Insert a test result. If `execution_id` is given and a row for that
+    (case, execution) already exists, return it instead of inserting again."""
+    now = datetime.now(timezone.utc)
+
+    if execution_id is not None:
+        table = TestResult.__table__
+        stmt = _insert(session, table).values(
+            id=str(uuid.uuid4()),
+            case_id=case_id,
+            execution_id=execution_id,
+            agent_version=agent_version,
+            trials=trials,
+            passes=passes,
+            pass_rate=(passes / trials) if trials else 0.0,
+            verdict=verdict,
+            details=details,
+            created_at=now,
+            judged_at=now,
+        )
+        stmt = stmt.on_conflict_do_nothing(
+            index_elements=[table.c.case_id, table.c.execution_id]
+        )
+        await session.execute(stmt)
+        return await session.scalar(
+            select(TestResult).where(
+                TestResult.case_id == case_id,
+                TestResult.execution_id == execution_id,
+            )
+        )
+
     result = TestResult(
         id=str(uuid.uuid4()),
         case_id=case_id,
@@ -382,8 +413,8 @@ async def insert_test_result(
         pass_rate=(passes / trials) if trials else 0.0,
         verdict=verdict,
         details=details,
-        created_at=datetime.now(timezone.utc),
-        judged_at=datetime.now(timezone.utc),
+        created_at=now,
+        judged_at=now,
     )
     session.add(result)
     await session.flush()

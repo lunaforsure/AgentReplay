@@ -12,13 +12,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   HOUR_MS,
   TZ_COOKIE,
+  TZ_NAME_COOKIE,
   currentTimeMs,
   dayKey,
   hourLabel,
   hourRangeLabel,
+  makeZone,
+  offsetAt,
   offsetLabel,
   parseOffset,
   parseStartMs,
+  parseTz,
 } from "@/lib/activity";
 import { type SpanType, getActivityWindow } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
@@ -40,16 +44,21 @@ export default async function AgentHourPage({
   const project = projects.find((p) => p.id === projectId);
   if (!project) notFound();
 
-  const offset = parseOffset((await cookies()).get(TZ_COOKIE)?.value);
+  const jar = await cookies();
+  const offset = parseOffset(jar.get(TZ_COOKIE)?.value);
+  const tz = parseTz(jar.get(TZ_NAME_COOKIE)?.value);
+  const zone = makeZone(offset, tz);
   const data = await getActivityWindow({ email, projectId }, startMs, startMs + HOUR_MS);
   const nowMs = currentTimeMs();
   const maxMinute = Math.max(1, ...data.per_minute);
-  const back = `/dashboard/${projectId}?day=${dayKey(startMs, offset)}`;
+  const back = `/dashboard/${projectId}?day=${dayKey(startMs, zone)}`;
   const hourHref = (ms: number) => `/dashboard/${projectId}/hour?start=${ms}`;
+  // The offset in force during this particular hour (differs across a DST change).
+  const zoneLabel = tz ? `${tz}, ${offsetLabel(offsetAt(startMs, zone))}` : offsetLabel(offset);
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-6 py-10">
-      <TimezoneSync current={offset} />
+      <TimezoneSync current={offset} currentTz={tz} />
       {active?.id !== projectId && <RememberProject projectId={projectId} />}
 
       <div>
@@ -61,9 +70,9 @@ export default async function AgentHourPage({
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">{hourRangeLabel(startMs, offset)}</h1>
+          <h1 className="text-lg font-semibold">{hourRangeLabel(startMs, zone)}</h1>
           <p className="text-sm text-muted-foreground">
-            {project.name} · {offsetLabel(offset)}
+            {project.name} · {zoneLabel}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -114,16 +123,16 @@ export default async function AgentHourPage({
                 {data.per_minute.map((n, i) => (
                   <div
                     key={i}
-                    title={`${hourLabel(startMs + i * 60_000, offset)} — ${n} spans`}
+                    title={`${hourLabel(startMs + i * 60_000, zone)} — ${n} spans`}
                     className={n ? "min-w-0 flex-1 rounded-t-sm bg-status-ok/80" : "h-px min-w-0 flex-1 bg-muted"}
                     style={n ? { height: `${Math.max((n / maxMinute) * 100, 6)}%` } : undefined}
                   />
                 ))}
               </div>
               <div className="flex justify-between font-mono text-[0.65rem] text-muted-foreground">
-                <span>{hourLabel(startMs, offset)}</span>
-                <span>{hourLabel(startMs + 30 * 60_000, offset)}</span>
-                <span>{hourLabel(startMs + HOUR_MS, offset)}</span>
+                <span>{hourLabel(startMs, zone)}</span>
+                <span>{hourLabel(startMs + 30 * 60_000, zone)}</span>
+                <span>{hourLabel(startMs + HOUR_MS, zone)}</span>
               </div>
             </CardContent>
           </Card>
@@ -154,8 +163,8 @@ export default async function AgentHourPage({
                     <TableCell className="text-right font-mono text-sm">{r.spans}</TableCell>
                     <TableCell className={`text-right font-mono text-sm ${r.error_spans ? "text-status-failure" : "text-muted-foreground"}`}>{r.error_spans}</TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">
-                      {hourLabel(new Date(r.first_at).getTime(), offset)}:{String(new Date(r.first_at).getUTCSeconds()).padStart(2, "0")} →{" "}
-                      {hourLabel(new Date(r.last_at).getTime(), offset)}:{String(new Date(r.last_at).getUTCSeconds()).padStart(2, "0")}
+                      {hourLabel(new Date(r.first_at).getTime(), zone)}:{String(new Date(r.first_at).getUTCSeconds()).padStart(2, "0")} →{" "}
+                      {hourLabel(new Date(r.last_at).getTime(), zone)}:{String(new Date(r.last_at).getUTCSeconds()).padStart(2, "0")}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -210,7 +219,7 @@ export default async function AgentHourPage({
                     href={`/runs/${e.run_id}`}
                     className="flex flex-wrap items-baseline gap-x-3 rounded-md border border-border px-3 py-2 text-xs hover:bg-muted/40"
                   >
-                    <span className="font-mono text-muted-foreground">{hourLabel(new Date(e.at).getTime(), offset)}:{String(new Date(e.at).getUTCSeconds()).padStart(2, "0")}</span>
+                    <span className="font-mono text-muted-foreground">{hourLabel(new Date(e.at).getTime(), zone)}:{String(new Date(e.at).getUTCSeconds()).padStart(2, "0")}</span>
                     <span className="font-mono">{e.name}</span>
                     <span className="font-mono text-status-failure">{e.error.type ?? "Error"}</span>
                     <span className="min-w-0 flex-1 truncate text-muted-foreground">{e.error.message}</span>

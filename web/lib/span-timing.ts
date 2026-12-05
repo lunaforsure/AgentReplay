@@ -35,9 +35,10 @@ export function timelinePosition(
   bounds: TimeBounds
 ): { offsetPct: number; widthPct: number } {
   const start = new Date(span.started_at).getTime();
-  const offsetPct = Math.max(((start - bounds.startMs) / bounds.totalMs) * 100, 0);
+  const rawOffsetPct = Math.max(((start - bounds.startMs) / bounds.totalMs) * 100, 0);
   const rawWidthPct = (span.duration_ms / bounds.totalMs) * 100;
-  const widthPct = Math.min(Math.max(rawWidthPct, MIN_WIDTH_PCT), 100 - offsetPct);
+  const widthPct = Math.min(Math.max(rawWidthPct, MIN_WIDTH_PCT), 100);
+  const offsetPct = Math.min(rawOffsetPct, 100 - widthPct);
 
-  return { offsetPct, widthPct: Math.max(widthPct, MIN_WIDTH_PCT) };
+  return { offsetPct, widthPct };
 }

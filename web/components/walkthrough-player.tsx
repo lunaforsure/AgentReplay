@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/ui/tag";
 import type { Beat, BoxAnnotation } from "@/lib/control-plane";
 import { useCanSpeak } from "@/lib/use-browser";
+import { advance, pressPlay, stepTo } from "@/lib/walkthrough";
 
 const STEP_MS = 7000;
 const SIMULATED_KINDS: Record<string, string> = { negotiation: "simulated seller" };
@@ -35,8 +36,9 @@ export function WalkthroughPlayer({
   useEffect(() => {
     if (!playing) return;
     const id = setTimeout(() => {
-      if (index >= last) setPlaying(false);
-      else setIndex(index + 1);
+      const next = advance({ index, playing }, last);
+      setIndex(next.index);
+      setPlaying(next.playing);
     }, STEP_MS);
     return () => clearTimeout(id);
   }, [playing, index, last]);
@@ -54,10 +56,18 @@ export function WalkthroughPlayer({
 
   const annotation = beat.screenshot_sha256 ? annotations.find((a) => a.sha256 === beat.screenshot_sha256) : undefined;
 
-  const go = (next: number) => {
-    setPlaying(false);
+  const go = (target: number) => {
+    const next = stepTo(target, last);
     spoken.current = -1;
-    setIndex(Math.min(Math.max(next, 0), last));
+    setIndex(next.index);
+    setPlaying(next.playing);
+  };
+
+  const togglePlay = () => {
+    const next = pressPlay({ index, playing }, last);
+    if (next.index !== index) spoken.current = -1;
+    setIndex(next.index);
+    setPlaying(next.playing);
   };
 
   return (
@@ -127,7 +137,7 @@ export function WalkthroughPlayer({
           <Button size="sm" variant="outline" onClick={() => go(index - 1)} disabled={index === 0} aria-label="Previous step">
             <SkipBack />
           </Button>
-          <Button size="sm" onClick={() => (index >= last ? go(0) : setPlaying(!playing))}>
+          <Button size="sm" onClick={togglePlay}>
             {playing ? <Pause /> : <Play />}
             {playing ? "Pause" : index >= last ? "Replay" : "Play"}
           </Button>

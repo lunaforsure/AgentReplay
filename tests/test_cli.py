@@ -439,3 +439,19 @@ def test_cli_generate_test_bad_entrypoint_exits_1(monkeypatch, capsys):
     )
     assert exit_code == 1
     assert "bad spec" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad_trials", ["0", "-1", "-10"])
+def test_cli_ci_gate_rejects_nonpositive_trials(monkeypatch, capsys, bad_trials):
+    called = False
+
+    def _should_not_run(**kwargs):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(cli, "run_gate", _should_not_run)
+
+    exit_code = cli.main(["ci", "gate", "--trials", bad_trials, "--api-key", "k"])
+    assert exit_code == 1
+    assert "positive integer" in capsys.readouterr().err
+    assert called is False

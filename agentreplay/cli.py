@@ -7,6 +7,8 @@
     agentreplay fixture --file trace.json --output tests/fixtures/run_xxx.py
     agentreplay generate-test <run_id> --entrypoint module.path:function_name --output-dir tests/fixtures
     agentreplay generate-test --file trace.json --entrypoint module.path:function_name --output-dir tests/fixtures
+    agentreplay redact-check <run_id_or_file> [--profile standard|strict|off] [--json]
+    agentreplay redact-check --file trace.json [--profile standard|strict|off] [--json]
     agentreplay ci gate --trials 3
 
 `replay`: fetches the recorded trace for `run_id` from the ingest API (or
@@ -47,15 +49,19 @@ concerns.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
 from .config import DEFAULT_ENDPOINT
+from .redaction import scan_trace
 from .regression.ci import run_gate, render_markdown_report
 from .regression.gate import Verdict
+from .regression.runner import validate_trials
 from .replay.exceptions import ReplayDivergence, ReplayedError, TraceFetchError
+from .replay.loader import fetch_run, load_run_from_file
 from .replay.runner import replay_run, replay_run_from_file
 from .testgen.fixture import generate_fixture, generate_fixture_from_file
 from .doctor import check_entrypoint, detect_frameworks, run_doctor
@@ -79,7 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     agent_parser = subparsers.add_parser(
-        "agent", help="Govern an agent: signed scope manifest, enforcement, revocation (needs agentreplay[controlplane])"
+        "agent", help="Govern an agent: signed scope manifest, enforcement, revocation (needs agentreplay-sdk[controlplane])"
     )
     agent_sub = agent_parser.add_subparsers(dest="agent_command", required=True)
     agent_init = agent_sub.add_parser("init", help="Create the agent's identity and publish its scope manifest")
@@ -225,6 +231,46 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Ingest API key (default: $AGENTREPLAY_API_KEY)",
     )
     gen_test_parser.add_argument(
+        "--timeout", type=float, default=30.0, help="HTTP timeout in seconds (default: 30)"
+    )
+
+    redact_check_parser = subparsers.add_parser(
+        "redact-check", help="Scan a stored trace for residual PII or secrets"
+    )
+    redact_check_parser.add_argument(
+        "run",
+        nargs="?",
+        default=None,
+        help="Run ID (fetched from ingest API) or path to a local trace JSON file — omit if using --file",
+    )
+    redact_check_parser.add_argument(
+        "--file",
+        default=None,
+        help="Path to a local trace JSON file (no --endpoint/--api-key needed)",
+    )
+    redact_check_parser.add_argument(
+        "--profile",
+        choices=["standard", "strict", "off"],
+        default="standard",
+        help="Redaction profile to check against (default: standard)",
+    )
+    redact_check_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit machine-readable JSON output (suitable for CI checks)",
+    )
+    redact_check_parser.add_argument(
+        "--endpoint",
+        default=None,
+        help=f"Ingest API base URL (default: $AGENTREPLAY_ENDPOINT, else {DEFAULT_ENDPOINT})",
+    )
+    redact_check_parser.add_argument(
+        "--api-key",
+        default=None,
+        help="Ingest API key (default: $AGENTREPLAY_API_KEY)",
+    )
+    redact_check_parser.add_argument(
         "--timeout", type=float, default=30.0, help="HTTP timeout in seconds (default: 30)"
     )
 
@@ -417,6 +463,12 @@ def _cmd_generate_test(args: argparse.Namespace) -> int:
 
 
 def _cmd_ci_gate(args: argparse.Namespace) -> int:
+    try:
+        validate_trials(args.trials)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
     endpoint = args.endpoint or os.environ.get("AGENTREPLAY_ENDPOINT", DEFAULT_ENDPOINT)
     api_key = args.api_key or os.environ.get("AGENTREPLAY_API_KEY")
     if not api_key:
@@ -477,7 +529,7 @@ def _cmd_agent(args: argparse.Namespace) -> int:
     except ImportError as exc:
         print(
             f"agentreplay: governance needs the control plane extra ({exc}).\n"
-            "  pip install 'agentreplay[controlplane]'",
+            "  pip install 'agentreplay-sdk[controlplane]'",
             file=sys.stderr,
         )
         return 1
@@ -561,6 +613,67 @@ def _cmd_claude_code(args: argparse.Namespace) -> int:
     return 1
 
 
+def _looks_like_file_path(target: str) -> bool:
+    return (
+        Path(target).is_file()
+        or target.endswith(".json")
+        or "/" in target
+        or (os.sep != "/" and os.sep in target)
+    )
+
+
+def _cmd_redact_check(args: argparse.Namespace) -> int:
+    if args.run and args.file:
+        print("error: provide either a run/path or --file, not both", file=sys.stderr)
+        return 1
+    if not args.run and not args.file:
+        print("error: provide either a run/path or --file", file=sys.stderr)
+        return 1
+
+    try:
+        if args.file:
+            trace = load_run_from_file(args.file)
+        elif _looks_like_file_path(args.run):
+            trace = load_run_from_file(args.run)
+        else:
+            api_key = args.api_key or os.environ.get("AGENTREPLAY_API_KEY")
+            if not api_key:
+                print(
+                    "error: no API key. Pass --api-key or set AGENTREPLAY_API_KEY.",
+                    file=sys.stderr,
+                )
+                return 1
+            endpoint = args.endpoint or os.environ.get("AGENTREPLAY_ENDPOINT", DEFAULT_ENDPOINT)
+            trace = fetch_run(args.run, endpoint=endpoint, api_key=api_key, timeout=args.timeout)
+    except TraceFetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    findings = scan_trace(trace, profile=args.profile)
+
+    if args.json_output:
+        print(
+            json.dumps(
+                {
+                    "profile": args.profile,
+                    "count": len(findings),
+                    "findings": [f.to_dict() for f in findings],
+                },
+                indent=2,
+            )
+        )
+        return 1 if findings else 0
+
+    if not findings:
+        print(f"redact-check: 0 residual findings (profile={args.profile})")
+        return 0
+
+    print(f"redact-check: {len(findings)} residual finding(s) (profile={args.profile}):")
+    for f in findings:
+        print(f"  [{f.detector}] span={f.span_id} path={f.path} match={f.preview}")
+    return 1
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -578,6 +691,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_generate_test(args)
     if args.command == "ci" and args.ci_command == "gate":
         return _cmd_ci_gate(args)
+    if args.command == "redact-check":
+        return _cmd_redact_check(args)
     parser.print_help()
     return 1
 

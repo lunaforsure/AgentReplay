@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from agentreplay.regression import ci as ci_module
-from agentreplay.regression.gate import Verdict
+from agentreplay.regression.gate import CaseVerdict, GateReport, Verdict
 from agentreplay.regression.runner import RegressionCase
 from agentreplay.replay.exceptions import TraceFetchError
 
@@ -82,3 +82,54 @@ def test_render_markdown_report_handles_no_active_cases():
     )
     report_md = ci_module.render_markdown_report(outcome)
     assert "no active regression cases" in report_md
+
+def test_render_markdown_report_escapes_pipes_and_newlines_in_cells():
+    outcome = ci_module.GateRunOutcome(
+        case_results=[],
+        report=GateReport(
+            case_verdicts=[
+                CaseVerdict(
+                    case_id="case-1",
+                    title="Check A | B\nline two",
+                    priority="P1",
+                    trials=3,
+                    passes=1,
+                    pass_rate=1 / 3,
+                    verdict=Verdict.FAIL,
+                    reason="Expected foo | bar\r\nGot baz",
+                )
+            ],
+            overall=Verdict.FAIL,
+        ),
+        report_errors=[],
+    )
+
+    report_md = ci_module.render_markdown_report(outcome)
+    table_rows = [line for line in report_md.splitlines() if line.startswith("|")]
+
+    assert len(table_rows) == 3
+
+    data_row = table_rows[2]
+    unescaped_pipes = len(data_row.replace("\\|", "")) - len(
+        data_row.replace("\\|", "").replace("|", "")
+    )
+    assert unescaped_pipes == 6
+    assert r"Check A \| B line two" in data_row
+    assert r"Expected foo \| bar Got baz" in data_row
+
+
+@pytest.mark.parametrize("bad_trials", [0, -1, -3, False])
+def test_run_gate_rejects_nonpositive_trials_before_fetching(monkeypatch, bad_trials):
+    called = False
+
+    def _should_not_fetch(**kw):
+        nonlocal called
+        called = True
+        return []
+
+    monkeypatch.setattr(ci_module, "fetch_active_cases", _should_not_fetch)
+
+    with pytest.raises(ValueError, match="positive integer"):
+        ci_module.run_gate(endpoint="http://x", api_key="k", trials=bad_trials)
+
+    assert called is False

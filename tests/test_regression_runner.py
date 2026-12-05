@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentreplay.fingerprint import compute_fingerprint
 from agentreplay.regression.runner import RegressionCase, run_case, run_trial
 from agentreplay.serialize import safe_serialize
@@ -110,3 +112,9 @@ def test_case_run_result_pass_rate_is_zero_for_zero_trials():
 
     result = CaseRunResult(case_id="c", title="t", priority="P1", trials=0, passes=0)
     assert result.pass_rate == 0.0
+
+
+@pytest.mark.parametrize("bad_trials", [0, -1, -5, False, True])
+def test_run_case_rejects_nonpositive_or_bool_trials(bad_trials):
+    with pytest.raises(ValueError, match="positive integer"):
+        run_case(_make_case(), trials=bad_trials)

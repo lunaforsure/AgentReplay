@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+
+import pytest
+from pydantic import ValidationError
+
+from app.schemas import SpanIn
 
 from .conftest import OTHER_API_KEY, TEST_API_KEY, TEST_PROJECT_ID, auth_headers
 
@@ -213,3 +219,99 @@ async def test_batch_with_multiple_runs_creates_both(client):
         resp = await client.get(f"/v1/runs/{run_id}", headers=auth_headers())
         assert resp.status_code == 200
         assert len(resp.json()["spans"]) == 1
+
+
+async def test_ingest_accepts_zero_and_positive_durations(client):
+    spans = [
+        _span(run_id="run-dur-ok", duration_ms=0),
+        _span(run_id="run-dur-ok", duration_ms=0.001),
+        _span(run_id="run-dur-ok", duration_ms=123.45),
+    ]
+    resp = await client.post(
+        "/v1/spans",
+        json={"project_id": TEST_PROJECT_ID, "spans": spans},
+        headers=auth_headers(),
+    )
+    assert resp.status_code == 202
+    assert resp.json() == {"accepted": 3}
+
+    run_resp = await client.get("/v1/runs/run-dur-ok", headers=auth_headers())
+    assert run_resp.status_code == 200
+    durations = sorted(s["duration_ms"] for s in run_resp.json()["spans"])
+    assert durations == [0.0, 0.001, 123.45]
+
+
+@pytest.mark.parametrize("bad_duration", [-0.001, -1, -100.5])
+async def test_ingest_rejects_negative_duration_without_partial_trace(client, bad_duration):
+    spans = [
+        _span(run_id="run-neg", duration_ms=10.0),
+        _span(run_id="run-neg", duration_ms=bad_duration),
+    ]
+    resp = await client.post(
+        "/v1/spans",
+        json={"project_id": TEST_PROJECT_ID, "spans": spans},
+        headers=auth_headers(),
+    )
+    assert resp.status_code == 422
+
+    assert (await client.get("/v1/runs/run-neg", headers=auth_headers())).status_code == 404
+    assert (await client.get("/v1/runs", headers=auth_headers())).json() == {"runs": []}
+
+
+@pytest.mark.parametrize(
+    "raw_duration",
+    ["NaN", "Infinity", "-Infinity", '"nan"', '"inf"', '"-inf"'],
+)
+async def test_ingest_rejects_non_finite_duration_without_partial_trace(client, raw_duration):
+    valid_span = _span(run_id="run-nonfinite", duration_ms=15.0)
+    invalid_span = _span(run_id="run-nonfinite", duration_ms=0.0)
+    # Build raw JSON so literal NaN/Infinity tokens can be sent without json.dumps erroring or hiding them.
+    invalid_json = json.dumps(invalid_span).replace('"duration_ms": 0.0', f'"duration_ms": {raw_duration}')
+    payload = (
+        f'{{"project_id": {json.dumps(TEST_PROJECT_ID)}, '
+        f'"spans": [{json.dumps(valid_span)}, {invalid_json}]}}'
+    )
+
+    resp = await client.post(
+        "/v1/spans",
+        content=payload,
+        headers={**auth_headers(), "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+
+    assert (await client.get("/v1/runs/run-nonfinite", headers=auth_headers())).status_code == 404
+    assert (await client.get("/v1/runs", headers=auth_headers())).json() == {"runs": []}
+
+
+async def test_rejected_batch_does_not_append_partial_spans_to_existing_run(client):
+    first = _span(run_id="run-existing", duration_ms=5.0)
+    ok_resp = await client.post(
+        "/v1/spans",
+        json={"project_id": TEST_PROJECT_ID, "spans": [first]},
+        headers=auth_headers(),
+    )
+    assert ok_resp.status_code == 202
+
+    second_valid = _span(run_id="run-existing", duration_ms=12.0)
+    second_invalid = _span(run_id="run-existing", duration_ms=-2.0)
+    bad_resp = await client.post(
+        "/v1/spans",
+        json={"project_id": TEST_PROJECT_ID, "spans": [second_valid, second_invalid]},
+        headers=auth_headers(),
+    )
+    assert bad_resp.status_code == 422
+
+    run_resp = await client.get("/v1/runs/run-existing", headers=auth_headers())
+    assert run_resp.status_code == 200
+    spans = run_resp.json()["spans"]
+    assert len(spans) == 1
+    assert spans[0]["id"] == first["id"]
+
+
+def test_span_in_rejects_negative_and_non_finite_duration():
+    assert SpanIn(**_span(duration_ms=0.0)).duration_ms == 0.0
+    assert SpanIn(**_span(duration_ms=42.5)).duration_ms == 42.5
+
+    for bad in (-0.01, -1.0, float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValidationError):
+            SpanIn(**_span(duration_ms=bad))

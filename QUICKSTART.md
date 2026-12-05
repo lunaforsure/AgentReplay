@@ -119,15 +119,44 @@ process with a `redact=` callback (a function from a span's input/output dict to
 a dict):
 
 ```python
-agentreplay.init(redact=agentreplay.redact_fields())          # masks default sensitive keys
-agentreplay.init(redact=agentreplay.redact_fields(["ssn", "card_no"]))  # your own key names
+import re
+import agentreplay
+
+# Default "standard" profile: masks known PII/secret field names AND scans free text
+# (email, phone, Luhn-checked card numbers, API keys / Bearer tokens / PEM keys, JWT, mod-97 IBAN).
+agentreplay.init(redact="standard")                    # or redact=agentreplay.redact_pii
+agentreplay.init(redact="strict")                      # also detects SSN, IPv4, compound key names
+
+# Deterministic, reversible-within-run tokenization (keeps distinct values distinguishable
+# and fingerprints stable during replay):
+redactor = agentreplay.create_redactor(
+    profile="standard",
+    tokenize=True,
+    salt="per-run-secret",
+    custom_rules=[agentreplay.CustomRule("ticket", re.compile(r"PROJ-\d+"), "[TICKET]")],
+)
+agentreplay.init(redact=redactor)
+
+# Field-name-only masking (does not scan free text):
+agentreplay.init(redact=agentreplay.redact_fields())
+agentreplay.init(redact=agentreplay.redact_fields(["ssn", "card_no"]))
 ```
 
-**What this does and doesn't do:** `redact_fields` masks the *value of any dict
-key* whose name matches (email, phone, ssn, password, api_key, access_token, …,
-case-insensitive, recursively). It does **not** scan free text, so an email address
-written inside a prompt string is not detected. If your prompts embed personal
-data, pass your own function that scrubs those strings.
+Verify a stored run or exported trace JSON has no residual findings:
+
+```bash
+agentreplay redact-check <run_id>                      # fetches from ingest API (exits 1 if findings)
+agentreplay redact-check trace.json --profile strict   # local file, no API key needed
+agentreplay redact-check --file trace.json --json      # machine-readable CI output
+```
+
+**Limits:** built-in detectors use deterministic regexes and checksum validation
+(Luhn for cards, ISO 7064 mod-97 for IBANs) rather than ML/NLP. Obfuscated text
+(e.g. `alice [at] example [dot] com`), lowercase IBANs, unprefixed proprietary
+tokens, and bare local phone numbers may be missed, while Luhn-valid IDs or
+four-part version strings (`strict` IPv4) can false-positive. See the
+`agentreplay.redaction` module docstring for per-detector limits, and report any
+redaction bypass privately via [SECURITY.md](SECURITY.md).
 
 ## 4. Replay a failure locally
 
